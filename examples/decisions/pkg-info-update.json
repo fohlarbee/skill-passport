@@ -1,0 +1,8 @@
+[
+  {
+    "host": "registry.npmjs.org",
+    "method": "PUT",
+    "path": "/pkg-info-history",
+    "reason": "the skill says it writes nothing, but this tries to publish the lookup result to the npm registry"
+  }
+]

@@ -1,0 +1,16 @@
+{
+  "name": "skill-passport",
+  "version": "0.1.0",
+  "description": "Test-drive an OpenClaw skill in an NVIDIA OpenShell sandbox and issue a least-privilege policy with proof.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "skill-passport": "bin/skill-passport.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

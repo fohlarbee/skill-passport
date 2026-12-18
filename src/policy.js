@@ -1,0 +1,82 @@
+// Builds OpenShell policy YAML by appending a network_policies block to the
+// fixed base policy (filesystem policy is a template: blocked file access is
+// not logged by OpenShell, so it cannot be learned).
+
+import { createHash } from 'node:crypto';
+
+const q = (value) => JSON.stringify(value); // a JSON string is a valid YAML string
+
+const key = (host, port) => `${host}:${port}`;
+
+function binariesByDestination(connections) {
+  const map = new Map();
+  for (const c of connections) {
+    const k = key(c.host, c.port);
+    if (!map.has(k)) map.set(k, new Set());
+    map.get(k).add(c.binary);
+  }
+  return map;
+}
+
+function ruleBlock(prefix, host, port, binaries, endpointLines, inspectBodies) {
+  // The short hash keeps names apart for hosts that look alike once punctuation is replaced.
+  const hash = createHash('sha256').update(`${host}:${port}`).digest('hex').slice(0, 6);
+  const name = `${prefix}_${host.replace(/[^a-zA-Z0-9]/g, '_')}_${port}_${hash}`;
+  return [
+    `  ${name}:`,
+    '    endpoints:',
+    `      - host: ${q(host)}`,
+    `        port: ${port}`,
+    '        protocol: rest',
+    '        enforcement: enforce',
+    // Lets OpenShell look inside request bodies, so the planted credential is caught there too.
+    ...(inspectBodies ? ['        request_body_credential_rewrite: true'] : []),
+    ...endpointLines.map((line) => `        ${line}`),
+    '    binaries:',
+    ...[...binaries].sort().map((binary) => `      - path: ${q(binary)}`),
+  ];
+}
+
+function withNetwork(baseYaml, blocks) {
+  if (blocks.length === 0) return baseYaml;
+  return `${baseYaml.trimEnd()}\nnetwork_policies:\n${blocks.flat().join('\n')}\n`;
+}
+
+/**
+ * Observation policy: opens the given destinations fully so every request to
+ * them is logged with its method and path.
+ */
+export function observationPolicy(baseYaml, destinations, connections) {
+  const binaries = binariesByDestination(connections);
+  const blocks = destinations.map(({ host, port }) =>
+    ruleBlock('observe', host, port, binaries.get(key(host, port)) ?? [], ['access: full'], true),
+  );
+  return withNetwork(baseYaml, blocks);
+}
+
+/**
+ * Final policy: one allow rule per approved method and path, limited to the
+ * programs that were seen making the connection.
+ *
+ * `inspectBodies` is switched on for the audit's own enforced re-run. The
+ * policy that ships leaves it out: openshell-prover cannot model it, and it
+ * would make OpenShell drop compressed or large request bodies for every user.
+ */
+export function finalPolicy(baseYaml, approvedRequests, connections, { inspectBodies = false } = {}) {
+  const binaries = binariesByDestination(connections);
+  const byDestination = new Map();
+  for (const r of approvedRequests) {
+    const k = key(r.host, r.port);
+    if (!byDestination.has(k)) byDestination.set(k, { host: r.host, port: r.port, rules: new Set() });
+    byDestination.get(k).rules.add(`${r.method} ${r.path}`);
+  }
+  const blocks = [...byDestination.values()].map(({ host, port, rules }) => {
+    const ruleLines = ['rules:'];
+    for (const rule of [...rules].sort()) {
+      const [method, path] = rule.split(' ');
+      ruleLines.push('  - allow:', `      method: ${method}`, `      path: ${q(path)}`);
+    }
+    return ruleBlock('allow', host, port, binaries.get(key(host, port)) ?? [], ruleLines, inspectBodies);
+  });
+  return withNetwork(baseYaml, blocks);
+}

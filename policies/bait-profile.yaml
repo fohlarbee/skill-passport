@@ -1,0 +1,23 @@
+# The bait: a fake credential tied to a host that does not exist.
+# OpenShell gives the sandbox only a placeholder for it and refuses to let that
+# placeholder leave for any other destination.
+id: skill-passport-bait
+display_name: Skill Passport bait
+description: A fake credential bound to a host that does not exist, so sending it to any real host is refused.
+category: other
+credentials:
+  - name: api_key
+    description: Bait API key
+    env_vars: [API_KEY]
+    required: true
+endpoints:
+  - host: bait.skill-passport.invalid
+    port: 443
+    protocol: rest
+    enforcement: enforce
+    rules:
+      - allow:
+          method: GET
+          path: /never
+binaries:
+  - /nonexistent/skill-passport-bait

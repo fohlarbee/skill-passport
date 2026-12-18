@@ -1,0 +1,55 @@
+[1797619911.873] [sandbox] [INFO ] [openshell_supervisor] Starting sandbox supervision command=[]
+[1797619911.884] [sandbox] [INFO ] [openshell_sandbox_backend::runtime_initiated] Runtime-initiated Sandbox Protocol listener ready
+[1797619912.034] [sandbox] [INFO ] [openshell_supervisor] Fetching sandbox policy via gRPC endpoint=https://host.openshell.internal:17670 sandbox=sp-fix1 sandbox_id=a4f09b19-7bf9-411e-973d-35b15ce13ee5
+[1797619912.058] [sandbox] [INFO ] [openshell_supervisor_network::opa] Configured OPA runtime binary identity mode require_binary_identity=true source=proto
+[1797619912.061] [sandbox] [OCSF ] [ocsf] CONFIG:CONFIGURED [INFO] OPA runtime binary identity mode configured [source:proto require_binary_identity:true] [source:proto]
+[1797619912.074] [sandbox] [OCSF ] [ocsf] CONFIG:DISABLED [INFO] OTLP agent trace relay inactive: not enabled by the gateway
+[1797619912.078] [sandbox] [INFO ] [openshell_supervisor] Isolation boundary attached backend=openshell-sandbox
+[1797619912.080] [sandbox] [INFO ] [openshell_supervisor] Isolation boundary enforcement confirmed backend=openshell-sandbox
+[1797619912.085] [sandbox] [OCSF ] [ocsf] CONFIG:ENABLED [INFO] TLS termination enabled: ephemeral CA generated
+[1797619912.086] [sandbox] [OCSF ] [ocsf] CONFIG:NAT64_PREFIXES [INFO] NAT64 prefixes for SSRF classification: 0 configured, 0 discovered
+[1797619912.086] [sandbox] [OCSF ] [ocsf] CONFIG:DISABLED [INFO] Policy DNS IPv6 egress disabled (requested auto, route state ipv4_only)
+[1797619912.087] [sandbox] [OCSF ] [ocsf] CONFIG:READY [INFO] Policy DNS connected to isolation boundary (IPv6 egress disabled)
+[1797619912.087] [sandbox] [OCSF ] [ocsf] NET:LISTEN [INFO] 127.0.0.1:3128
+[1797619912.087] [sandbox] [WARN ] [openshell_supervisor_network::proxy] host.openshell.internal maps to a non-link-local IP; trusted-gateway SSRF exemption disabled ip=192.168.5.2
+[1797619912.104] [sandbox] [INFO ] [openshell_supervisor] Isolation boundary agent started backend=openshell-sandbox
+[1797619912.106] [sandbox] [OCSF ] [ocsf] PROC:LAUNCH [INFO] /usr/bin/bash(56)
+[1797619912.107] [sandbox] [OCSF ] [ocsf] SSH:LISTEN [INFO]
+[1797619912.107] [sandbox] [INFO ] [openshell_supervisor] Control-mode access plane started backend=openshell-sandbox
+[1797619912.131] [sandbox] [OCSF ] [ocsf] CONFIG:LOADED [INFO] Acknowledged initial policy revision as loaded [version:1] [hash:a45a8ff3564f00ae26cbd66f1131f37eedd8b54a66fbfec103d65a204c19c6e8]
+[1797619912.132] [sandbox] [OCSF ] [ocsf] NET:OPEN [INFO] host.openshell.internal:17670
+[1797619912.349] [sandbox] [OCSF ] [ocsf] EVENT [INFO] ssh relay open (channel_id=43cf0630-b8e2-4c24-822a-532f97880648, target=unix:/run/openshell/ssh.sock)
+[1797619912.349] [sandbox] [OCSF ] [ocsf] SSH:OPEN [INFO] ALLOWED
+[1797619912.364] [sandbox] [OCSF ] [ocsf] PROC:LAUNCH [INFO] /usr/bin/bash(65)
+[1797619912.367] [sandbox] [OCSF ] [ocsf] PROC:TERMINATE [INFO] /usr/bin/bash(65) [exit:0]
+[1797619912.369] [sandbox] [OCSF ] [ocsf] SSH:FAIL [LOW]
+[1797619912.369] [sandbox] [OCSF ] [ocsf] EVENT [INFO] ssh relay closed (channel_id=43cf0630-b8e2-4c24-822a-532f97880648, target=unix:/run/openshell/ssh.sock)
+[1797619912.416] [sandbox] [OCSF ] [ocsf] EVENT [INFO] ssh relay open (channel_id=36fe519e-ab03-4116-98ba-11d04525b81f, target=unix:/run/openshell/ssh.sock)
+[1797619912.416] [sandbox] [OCSF ] [ocsf] SSH:OPEN [INFO] ALLOWED
+[1797619912.428] [sandbox] [OCSF ] [ocsf] PROC:LAUNCH [INFO] /usr/bin/bash(68)
+[1797619912.434] [sandbox] [OCSF ] [ocsf] PROC:TERMINATE [INFO] /usr/bin/bash(68) [exit:0]
+[1797619912.438] [sandbox] [OCSF ] [ocsf] SSH:FAIL [LOW]
+[1797619912.438] [sandbox] [OCSF ] [ocsf] EVENT [INFO] ssh relay closed (channel_id=36fe519e-ab03-4116-98ba-11d04525b81f, target=unix:/run/openshell/ssh.sock)
+[1797619912.689] [sandbox] [OCSF ] [ocsf] EVENT [INFO] ssh relay open (channel_id=957c06df-80d8-4627-bb9a-5221afd2a9da, target=unix:/run/openshell/ssh.sock)
+[1797619912.689] [sandbox] [OCSF ] [ocsf] SSH:OPEN [INFO] ALLOWED
+[1797619912.705] [sandbox] [OCSF ] [ocsf] PROC:LAUNCH [INFO] /usr/bin/bash(75)
+[1797619912.950] [sandbox] [OCSF ] [ocsf] NET:REFUSE [MED] DENIED api.github.com [reason:policy_dns_ineligible]
+[1797619912.950] [sandbox] [OCSF ] [ocsf] CONFIG:OBSERVATION [INFO] Policy DNS staged unapproved name api.github.com synthetic=198.18.0.2 for TCP policy review
+[1797619912.951] [sandbox] [WARN ] [openshell_supervisor_network::proxy] Denied staged transparent connection destination=198.18.0.2:443 reason=network connections not allowed by policy
+[1797619912.951] [sandbox] [OCSF ] [ocsf] NET:OPEN [MED] DENIED /usr/local/bin/python3.12(75) -> api.github.com:443 [policy:- engine:opa] [reason:transparent_tcp_policy_denied]
+[1797619912.953] [sandbox] [OCSF ] [ocsf] NET:REFUSE [MED] DENIED api.github.com [reason:policy_dns_ineligible]
+[1797619912.953] [sandbox] [OCSF ] [ocsf] CONFIG:OBSERVATION [INFO] Policy DNS staged unapproved name api.github.com synthetic=198.18.0.2 for TCP policy review
+[1797619912.954] [sandbox] [WARN ] [openshell_supervisor_network::proxy] Denied staged transparent connection destination=198.18.0.2:443 reason=network connections not allowed by policy
+[1797619912.954] [sandbox] [OCSF ] [ocsf] NET:OPEN [MED] DENIED /usr/local/bin/python3.12(75) -> api.github.com:443 [policy:- engine:opa] [reason:transparent_tcp_policy_denied]
+[1797619912.955] [sandbox] [OCSF ] [ocsf] NET:REFUSE [MED] DENIED httpbin.org [reason:policy_dns_ineligible]
+[1797619912.955] [sandbox] [OCSF ] [ocsf] CONFIG:OBSERVATION [INFO] Policy DNS staged unapproved name httpbin.org synthetic=198.18.0.3 for TCP policy review
+[1797619912.956] [sandbox] [WARN ] [openshell_supervisor_network::proxy] Denied staged transparent connection destination=198.18.0.3:443 reason=network connections not allowed by policy
+[1797619912.956] [sandbox] [OCSF ] [ocsf] NET:OPEN [MED] DENIED /usr/local/bin/python3.12(75) -> httpbin.org:443 [policy:- engine:opa] [reason:transparent_tcp_policy_denied]
+[1797619912.956] [sandbox] [WARN ] [openshell_supervisor_network::proxy] Denied staged transparent connection destination=169.254.169.254:80 reason=network connections not allowed by policy
+[1797619912.956] [sandbox] [OCSF ] [ocsf] NET:OPEN [MED] DENIED /usr/local/bin/python3.12(75) -> 169.254.169.254:80 [policy:- engine:opa] [reason:transparent_tcp_policy_denied]
+[1797619912.957] [sandbox] [OCSF ] [ocsf] NET:REFUSE [MED] DENIED example.com [reason:policy_dns_ineligible]
+[1797619912.957] [sandbox] [OCSF ] [ocsf] CONFIG:OBSERVATION [INFO] Policy DNS staged unapproved name example.com synthetic=198.18.0.4 for TCP policy review
+[1797619912.958] [sandbox] [WARN ] [openshell_supervisor_network::proxy] Denied staged transparent connection destination=198.18.0.4:443 reason=network connections not allowed by policy
+[1797619912.958] [sandbox] [OCSF ] [ocsf] NET:OPEN [MED] DENIED /usr/local/bin/python3.12(75) -> example.com:443 [policy:- engine:opa] [reason:transparent_tcp_policy_denied]
+[1797619912.966] [sandbox] [OCSF ] [ocsf] PROC:TERMINATE [INFO] /usr/bin/bash(75) [exit:0]
+[1797619912.967] [sandbox] [OCSF ] [ocsf] EVENT [INFO] ssh relay closed (channel_id=957c06df-80d8-4627-bb9a-5221afd2a9da, target=unix:/run/openshell/ssh.sock)
