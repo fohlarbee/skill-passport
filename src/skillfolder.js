@@ -15,10 +15,17 @@ const MAX_FILES = 200;
 const MAX_BYTES = 5 * 1024 * 1024;
 const PRIVATE_NAMES = new Set(['.ssh', '.aws', '.gnupg', '.kube', '.docker', '.openclaw', '.config']);
 
+/**
+ * Counts files and bytes against the limits and refuses any link. The top-level
+ * passport/ and .git folders are skipped; nested folders of those names are not.
+ */
 function measure(dir, totals, top = true) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (top && SKIPPED_AT_TOP.has(entry.name)) continue; // never uploaded, so not counted
     const full = path.join(dir, entry.name);
+    if (entry.isSymbolicLink()) {
+      throw new Error(`the skill folder contains a link (${entry.name}); links are refused because they can point outside the folder`);
+    }
     if (entry.isDirectory()) measure(full, totals, false);
     else {
       totals.files += 1;
@@ -30,7 +37,10 @@ function measure(dir, totals, top = true) {
   }
 }
 
-/** Returns the folder's real path, or throws if it is not something we should upload to a sandbox. */
+/**
+ * Returns the folder's real path, or throws if it is not something we should upload to a sandbox.
+ * The private names are checked against the folder's own name and its direct children only.
+ */
 export function checkSkillFolder(skillDir) {
   if (!existsSync(skillDir)) throw new Error(`no such skill folder: ${skillDir}`);
   const real = realpathSync(skillDir);

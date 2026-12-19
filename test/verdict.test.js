@@ -183,3 +183,8 @@ test('a reviewer decision that matches no observed request is an error, not a si
   const decisions = [{ host: 'api.github.com', method: 'post', path: '/gists', reason: 'lower-case method' }];
   assert.throws(() => decide(observed({ requests: [READ, UPLOAD] }), decisions), /matches no observed request/);
 });
+
+test('a cut-off connection that could not be tied to a request fails the audit', () => {
+  const { failures } = decide(observed({ unmatchedDrops: 1 }), []);
+  assert.match(failures.join('\n'), /cut off during observation/);
+});

@@ -4,7 +4,7 @@
 
 An OpenClaw skill is code and instructions written by someone else, and installing one means trusting it with your files and keys. Skill Passport runs the skill inside an [NVIDIA OpenShell](https://github.com/ai-openshell/openshell) sandbox, watches every network request it makes, and writes the smallest OpenShell policy that still lets it do its job. An OpenClaw agent compares what the skill does with what it says it does, OpenShell's prover checks the policy against limits your organisation sets, and the skill is run again with the policy enforced to show it still works.
 
-The result is a **passport**: a short report plus a ready-to-use policy file, saved next to the skill.
+The result is a **passport**: a short report plus a ready-to-use policy file, saved in the skill's `passport/` folder.
 
 ## What a result looks like
 
@@ -47,31 +47,34 @@ There are three verdicts:
 |---|---|---|
 | **CLEAN** | The skill works under its policy and nothing it did was refused. | 0 |
 | **RESTRICTED** | The skill works under its policy, and the behaviour listed as refused is now blocked. | 0 |
-| **FAILED** | The skill tried to send out the planted credential, breaks your organisation's limits, could not be exercised, or behaved differently once the policy was enforced. | 1 |
+| **FAILED** | The skill tried to send out the planted credential, breaks your organisation's limits, could not be exercised or fully observed, or behaved differently once the policy was enforced. | 1 |
 
 ## How it works
 
 ```
  1. Watch      Run the skill's test commands in a throwaway sandbox that allows no network.
                Open the destinations it reached for, unless the risk list refuses them, and
-               run again. Repeat until nothing new appears.
+               run again. Repeat until nothing new appears (five rounds at most).
  2. Judge      A reviewer compares each observed request with the skill's own description
                and refuses the ones that do not fit.
  3. Write      Generate the smallest policy: one rule per approved method and path,
-               limited to the programs that made the request.
+               limited to the programs seen connecting to that destination.
  4. Prove      openshell-prover checks that policy stays within a boundary policy you supply.
- 5. Enforce    Run the test commands again in a fresh sandbox with the policy enforced.
+ 5. Enforce    Run the test commands again in a fresh sandbox with the policy enforced
+               (plus the body inspection described under Limits).
  6. Passport   Save the verdict, what was allowed and refused, and the policy.
 ```
 
-Four separate checks can refuse something, and the passport says which one did:
+Four checks decide the verdict:
 
 | Check | What it catches | How |
 |---|---|---|
-| **Risk list** | Paste sites, request catchers, tunnels, file drops, raw IP addresses, unusual ports | A fixed list, applied before a destination is ever opened |
+| **Risk list** | About twenty known paste sites, request catchers, tunnels and file drops; raw IP addresses in their usual spellings; ports other than 80 and 443 | A fixed list, applied before a destination is ever opened |
 | **Credential guard** | A skill sending out a credential it found | A fake credential is registered as an OpenShell provider and left where a thief would look. OpenShell itself refuses to let it leave. Any attempt is a FAILED verdict |
 | **Reviewer** | Behaviour that contradicts the skill's description, such as a "read-only" skill that uploads | An OpenClaw agent reads the skill and judges each request, or you supply the decisions as a JSON file |
 | **Prover** | A skill that is honest but not allowed where you work | `openshell-prover` checks the generated policy against your boundary policy |
+
+The passport's Refused list names what stopped each entry: `risk list`, `credential guard` or `reviewer`, and `body inspection` or `inspection` for traffic OpenShell could not inspect. The prover does not refuse individual requests: a policy outside the boundary fails the whole audit.
 
 **Where OpenClaw fits.** The reviewer is an OpenClaw agent using the skill in [`openclaw-skill/`](openclaw-skill/SKILL.md). You message it "audit this skill"; it reads the skill, chooses the test commands, makes the says-versus-does judgement and reports the verdict. The command-line tool does the sandbox work, so the same audit can be replayed without a model.
 
@@ -108,7 +111,7 @@ Everything here was built and tested on one machine: an Apple Silicon Mac with 8
 
    To have `skill-passport` on your PATH, run `npm link` in the folder. Otherwise use `node bin/skill-passport.js` wherever this README says `skill-passport`.
 
-The first audit downloads the `python:3.12-slim` sandbox image and registers the fake credential with OpenShell (a provider and profile named `skill-passport-bait`). Both stay on your machine afterwards.
+The first run of `audit`, `observe` or `seal` downloads the `python:3.12-slim` sandbox image and registers the fake credential with OpenShell (a provider and profile named `skill-passport-bait`). Both stay on your machine afterwards.
 
 ## Quick start: four examples, four outcomes
 
@@ -142,13 +145,13 @@ node bin/skill-passport.js audit examples/weather-brief \
 
 Each run writes `passport/PASSPORT.md`, `passport/policy.yaml` and `passport/passport.json` into the skill's folder. See [`examples/README.md`](examples/README.md) for what each example does.
 
-Running the same audit twice on an unchanged skill reuses the result. Add `--force` to run it again.
+Running the same audit twice reuses the result. "The same" means the skill's files, the test commands, the image, the boundary file and the decisions are all unchanged, and the passport files are still in the skill folder with `policy.yaml` exactly as it was issued. Add `--force` to run it again.
 
 ## Using it through OpenClaw (optional)
 
 This is the part that needs a model API key. An OpenClaw agent reads the skill, picks the test commands and makes the reviewer's judgement for you.
 
-The agent reads text written by the skill's author, so it gets as little power as possible: it can read only its own workspace and run only this one command. The setup we used:
+The agent reads text written by the skill's author, so it gets as little power as possible: it is set up to read only its own workspace and run only this one command. The setup we used:
 
 ```bash
 # Node 24, OpenClaw installed and onboarded (openclaw onboard)
@@ -184,29 +187,30 @@ In our runs the agent chose its own test package, refused the publish attempt be
 ## Running without a model, or without a network
 
 - **No model.** Everything in the quick start runs without one. The reviewer's decision for `pkg-info-update` is saved in [`examples/decisions/pkg-info-update.json`](examples/decisions/pkg-info-update.json).
-- **No network or OpenShell.** `npm test` runs 47 tests of the log reading, policy writing and verdict rules against sandbox logs recorded from real runs. It needs only Node.
+- **No network or OpenShell.** `npm test` runs 56 tests of the log reading, policy writing, fingerprint, verdict rules, folder checks and command-line handling. The log-reading tests run against sandbox logs recorded from real runs; the others use hand-built inputs and the command-line tool itself. It needs only Node.
 
 ## Command reference
 
 ```
 skill-passport audit   <skill-folder> --run "<command>" [--run ...]   observe, then seal, in one go
-skill-passport observe <skill-folder> --run "<command>" [--run ...]   watch the skill and list its requests
-skill-passport seal    <skill-folder> [--decisions <file>]            write the policy, prove it, re-run it, issue the passport
-skill-passport show    <skill-folder>                                 print the skill's files, for a reviewer to read
+skill-passport observe <skill-folder> --run "<command>" [--run ...]   watch the skill and record what it did
+skill-passport seal    <skill-folder> [--decisions <file> | --decisions-json <json>] [--boundary <file>]
+                                                                      write the policy, prove it, re-run it, issue the passport
+skill-passport show    <skill-folder>                                 print the skill's text files, for a reviewer to read
 ```
 
 | Option | Meaning |
 |---|---|
-| `--run <command>` | A test command, run inside the sandbox from the skill folder. Repeatable. |
+| `--run <command>` | A test command, run inside the sandbox from the skill folder. Repeatable. `seal` re-runs the commands `observe` recorded. |
 | `--boundary <file>` | An OpenShell policy (`.yaml`) the generated policy must stay within. Without it the prover step is skipped and the passport says so. |
-| `--decisions <file>` | A `.json` list of requests to refuse: `[{"host", "method"?, "path"?, "reason"}]`. A decision that matches no observed request is an error. |
+| `--decisions <file>` | A `.json` list of requests to refuse: `[{"host", "method"?, "path"?, "reason"?}]`. A decision that matches no observed request is an error, including one aimed at a destination the risk list already refused. |
 | `--decisions-json <json>` | The same list, given inline. |
-| `--image <image>` | Sandbox image. Default `python:3.12-slim`. It must contain whatever the skill's commands need. |
+| `--image <image>` | Sandbox image. Default `python:3.12-slim`. It must contain whatever the skill's commands need. `seal` uses the image `observe` recorded. |
 | `--preset low\|balanced\|fast` | CPU and memory given to each sandbox. Default: chosen from free memory. |
 | `--timeout <seconds>` | Time limit per test command. Default 120. |
-| `--force` | Audit again even if nothing changed. |
+| `--force` | With `audit`: run again even if nothing changed. |
 
-`observe` followed by `seal` is `audit` in two steps, with room for a reviewer in between.
+`observe` followed by `seal` is `audit` in two steps, with room for a reviewer in between. `observe` prints what it saw and saves it in the tool's own records (see below), where `seal` picks it up. `show` leaves out the skill's top-level `passport/` and `.git` folders, stops at 60,000 characters, and names binary files without printing them.
 
 ## Where things are written
 
@@ -222,9 +226,11 @@ skill-passport show    <skill-folder>                                 print the 
 
 A reviewing agent reads text the skill's author wrote, so that text may try to instruct it. The tool is built on the assumption that it will.
 
-- **Only real skills can be audited.** The folder must contain a `SKILL.md`. Home folders, folders named or containing `.ssh`, `.aws`, `.gnupg`, `.kube`, `.docker`, `.openclaw` or `.config`, and folders over 200 files or 5 MB are refused. Set `SKILL_PASSPORT_ROOT` to confine audits to one folder. Without these checks, injected text could have an agent "audit" a private folder, which uploads it to a sandbox.
-- **A skill cannot vouch for itself.** The tool trusts only its own records, kept outside the skill folder. A `passport/` folder shipped inside a skill is ignored.
-- **Skill commands run only in sandboxes.** The agent set up above cannot run anything but `skill-passport`, and cannot read outside its workspace.
+- **Only real skills can be audited.** The folder must contain a `SKILL.md`. Refused: a home or root folder; a folder that is itself named, or directly contains, `.ssh`, `.aws`, `.gnupg`, `.kube`, `.docker`, `.openclaw` or `.config`; a folder containing any link; and a folder over 200 files or 5 MB, not counting its top-level `passport/` and `.git` folders. Set `SKILL_PASSPORT_ROOT` to confine audits to one folder. Without these checks, injected text could have an agent "audit" a private folder, which uploads it to a sandbox.
+- **A skill cannot vouch for itself.** The tool trusts only its own records, kept outside the skill folder. A top-level `passport/` folder shipped inside a skill is not trusted, is not sent to the sandbox, and is left out of the fingerprint and of `show`. A passport is only reused if its `policy.yaml` still matches the hash on record.
+- **It refuses to guess.** If the sandbox log holds network lines in a format the tool does not recognise (for example after an OpenShell upgrade), does not settle, or is 100,000 lines or longer, the run stops with an error instead of issuing a passport. It also never writes a rule for a destination unless it saw which program connected to it.
+- **The passport is tied to the exact files.** The fingerprint covers the path and contents of every file outside the top-level `passport/` and `.git` folders, and `seal` refuses to run if the skill changed after it was observed.
+- **Skill commands run only in sandboxes.** In our tests the agent set up above was refused when it tried to run another command, and when it tried to read a file outside its workspace.
 - **Observation sandboxes hold no real secrets.** The only credential in them is the fake one.
 
 ## Limits
@@ -234,12 +240,14 @@ Read these before relying on a passport.
 - **It limits what a skill can reach. It does not detect malware.**
 - **Only the test commands you ran are vetted.** Behaviour they did not trigger is blocked, not judged.
 - **A skill can wait.** One that misbehaves only after the audit is never seen doing so. It is then held to the destinations in its policy. A skill can also tell when a policy is being enforced, because refused requests answer differently.
-- **An encoded credential gets through.** The credential guard stops the fake credential in a request's address, headers or plain body. A skill that encodes, encrypts or splits it is not caught, and one that recognises the placeholder can leave it alone. We confirmed a base64-encoded copy sent to an allowed address gets a CLEAN verdict.
+- **Background processes can outlast the watch.** A skill that leaves a process running after its test command returns may act after the log has been read. That activity is not seen during observation. It is still held to the enforced policy afterwards.
+- **An encoded credential gets through.** During an audit, the credential guard stops the fake credential in a request's address, headers or plain body. A skill that encodes, encrypts or splits it is not caught, and one that recognises the placeholder can leave it alone. In a live test, a base64-encoded copy sent to an allowed address got a CLEAN verdict.
 - **Only the destination, method and path of a request are examined.** OpenShell does not log query strings or bodies.
 - **File access is a fixed template**, not learned, because OpenShell does not log blocked file access.
 - **Only web traffic is inspected.** Anything else is refused.
-- **Large or compressed uploads fail the audit.** During an audit, request bodies that are compressed or over 256 KiB cannot be inspected and are dropped. The shipped `policy.yaml` leaves that inspection out, because `openshell-prover` cannot check a policy that has it.
-- **Blocked credentials are matched to requests by their order in the log.** In our tests with 12 simultaneous requests every one was matched correctly. If one ever cannot be matched, the audit fails instead of passing.
+- **Large or compressed uploads are refused.** During an audit, request bodies that are compressed or over 256 KiB cannot be inspected and are dropped, so the request is listed as refused, not allowed. On its own that gives a RESTRICTED verdict. The shipped `policy.yaml` leaves that inspection out, because in our tests `openshell-prover` answered `unsupported` for a policy that has it.
+- **Blocked credentials are matched to requests by their order in the log.** In a live test with 12 simultaneous requests, run three times, every one was matched correctly. That is evidence, not proof. If a blocked credential or a cut-off connection ever cannot be matched to a request, the audit fails instead of passing.
+- **The risk list is short and fixed.** A site that is not on it passes, as does an IP address written in an unusual form (dotted hex or octal, or a short form such as `127.1`). Those are left to the reviewer and the boundary.
 - **The reviewer is an AI judgement and can be wrong**, and its input is written by the skill's author. The other three checks do not depend on it.
 
 ## Platform notes
@@ -271,7 +279,12 @@ grpc_endpoint = "https://host.openshell.internal:17670"
 | `the OpenShell gateway is not reachable` | Docker or the gateway is not running, typically after a restart. Start Docker (`colima start`), then `brew services restart nvidia/openshell/openshell`, and wait for `openshell status` to say Connected. |
 | `sandbox ... failed to start`, with `ControlSupervisorStartFailed` in `openshell sandbox list` or the gateway log | The sandbox cannot reach the gateway. Apply the settings in [Platform notes](#platform-notes). |
 | `Verdict: FAILED` with `Test command ... failed during observation (exit code 1: ...)` | The skill's own command failed, so the skill was not exercised. The text after the exit code is the command's last line of output. A common cause is a third-party service refusing requests, for example a rate limit. |
-| `a reviewer decision matches no observed request` | Copy the method (in capitals), host and path exactly from the `request:` lines that `observe` prints. |
+| `a reviewer decision matches no observed request` | Copy the method (in capitals), host and path exactly from the `request:` lines that `observe` prints. A destination the risk list already refused is not a request and needs no decision. |
+| `Verdict: FAILED` with `Observation did not settle` | A destination was still refused after being opened, or new destinations kept appearing for five rounds, so the skill's behaviour was not fully recorded. |
+| `the log of sandbox ... did not settle` or `is too long to read in full` | A different problem from the one above: the sandbox's log kept changing for about 45 seconds, or reached 100,000 lines. No passport is issued. Try again; a skill that never stops producing log lines cannot be audited. |
+| `the sandbox log has N network line(s) in a format this tool cannot read` | The log does not look like OpenShell 0.1.12's. The tool stops instead of guessing. Check `openshell --version`. |
+| `the skill folder contains a link` | Links are refused because they can point outside the folder. Replace the link with the file it points to. |
+| `could not delete sandbox ...` | The tool removes its sandboxes when a run ends, fails or is interrupted (Ctrl-C or a termination signal). This message means one could not be removed and may still be running. Remove it with the `openshell sandbox delete` command shown in the message. |
 | `is not a skill: it has no SKILL.md at its top level` | Point the tool at the skill's own folder. |
 | OpenClaw agent reports `exec denied: allowlist miss` | The agent ran something other than a plain `skill-passport` command, or the allow-list lacks the path. Commands joined with `cd`, `&&` or pipes are refused by design. |
 
@@ -284,9 +297,9 @@ grpc_endpoint = "https://host.openshell.internal:17670"
 
 ## Third-party services the examples contact
 
-The examples make real requests to `registry.npmjs.org`, `api.open-meteo.com`, `httpbin.org` and `webhook.site`. No accounts or keys are needed.
+The examples make real requests to `registry.npmjs.org` and `api.open-meteo.com`. `pkg-info-thief` also reaches for `httpbin.org` and `webhook.site`. No accounts or keys are needed.
 
-`pkg-info-thief` and `pkg-info-update` are demonstrations of unwelcome behaviour written for this project. The thief only ever finds the fake credential, and OpenShell stops it leaving. Their attempts to publish to the npm registry carry no login, so the registry rejects them and nothing is written. `httpbin.org` stands in for an ordinary-looking outside server.
+`pkg-info-thief` and `pkg-info-update` are demonstrations of unwelcome behaviour written for this project. The thief only ever finds the fake credential. The risk list refuses `webhook.site` before it is opened, and OpenShell stops the thief's requests to `httpbin.org` and to the npm registry because they carry that credential. `pkg-info-update`'s publish attempt does go out, but it carries no login, so the registry rejects it and nothing is written. `httpbin.org` stands in for an ordinary-looking outside server.
 
 ## Disclosures
 

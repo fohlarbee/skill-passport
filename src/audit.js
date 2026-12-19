@@ -18,7 +18,8 @@ const BAIT_PROFILE = fileURLToPath(new URL('../policies/bait-profile.yaml', impo
 const MAX_ROUNDS = 5;
 const SKILL_PATH = '/sandbox/skill';
 
-// Sandboxes are light (about 25 MB each), so these mostly cap a runaway skill.
+// CPU and memory given to each sandbox. In our measurements a sandbox used about 25 MB,
+// so these mostly cap a runaway skill.
 export const PRESETS = {
   low: { cpu: 0.5, memory: '256Mi' },
   balanced: { cpu: 1, memory: '384Mi' },
@@ -68,10 +69,12 @@ async function runRound(name, policyYaml, ctx) {
     await openshell.createSandbox(name, { image: ctx.image, policyPath, ...PRESETS[ctx.preset] });
     // Upload places the folder inside the destination, under its own name.
     // What goes into the sandbox is exactly what is fingerprinted and shown to the reviewer:
-    // the top-level passport/ and .git folders are left out of all three.
+    // the top-level passport/ and .git folders are left out of all three. (The command-line
+    // tool refuses a folder containing a link before it gets here; see checkSkillFolder.)
     const staged = path.join(ctx.workDir, name, path.basename(ctx.skillDir));
     cpSync(ctx.skillDir, staged, {
       recursive: true,
+      verbatimSymlinks: true, // otherwise links are rewritten to absolute paths on this machine
       filter: (source) => !SKIPPED_AT_TOP.has(path.relative(ctx.skillDir, source)),
     });
     openshell.upload(name, staged, SKILL_PATH);
@@ -85,7 +88,12 @@ async function runRound(name, policyYaml, ctx) {
       return { command, code, output: output.slice(-2000) };
     });
     // One ended process per command we ran, plus the bait step above.
-    return { runs, ...parseLog(await openshell.logs(name, ctx.commands.length + 1)) };
+    const parsed = parseLog(await openshell.logs(name, ctx.commands.length + 1));
+    if (parsed.unreadable) {
+      throw new Error(`the sandbox log has ${parsed.unreadable} network line(s) in a format this tool cannot read ` +
+        `(${openshell.version()}; tested with 0.1.12), so the skill's behaviour cannot be judged`);
+    }
+    return { runs, ...parsed };
   } finally {
     openshell.deleteSandbox(name);
     liveSandboxes.delete(name);
@@ -116,6 +124,10 @@ function context(skillDir, commands, options) {
  * Watches the skill. Each round opens the newly seen destinations that pass the
  * fixed risk list, until a round shows nothing new. The last round's log then
  * holds every request the test commands make.
+ *
+ * That holds only if observation settles. It gives up after MAX_ROUNDS rounds, or
+ * as soon as a destination is still denied after being opened; `complete` is then
+ * false and `decide` reports "Observation did not settle".
  */
 export async function observe(skillDir, commands, options) {
   const ctx = context(skillDir, commands, options);
@@ -131,7 +143,8 @@ export async function observe(skillDir, commands, options) {
   while (rounds < MAX_ROUNDS && !complete) {
     rounds += 1;
     round = await runRound(`${ctx.runId}-o${rounds}`, observationPolicy(base, opened, connections), ctx);
-    // Programs the risk list refuses are kept out, so they never reach a policy's program list.
+    // Connections the risk list refuses (for their host, port or program path) are kept out,
+    // so they never reach a policy's program list.
     connections = connections.concat(round.connections.filter((c) => destinationRisks(c).length === 0));
     let openedSomething = false;
     let stillDenied = false;
@@ -175,6 +188,7 @@ export async function observe(skillDir, commands, options) {
     leaks: round.leaks,
     dropped: round.dropped,
     unmatchedLeaks: round.unmatchedLeaks,
+    unmatchedDrops: round.unmatchedDrops,
     blocked: [
       ...blocked,
       ...opened
@@ -190,7 +204,7 @@ function rejection(request, decisions) {
   );
 }
 
-/** `METHOD host/path`, how a request is named in output and in comparisons. */
+/** `METHOD host/path`, how a request is named in output and in comparisons. The port is not part of it. */
 export const signature = (r) => `${r.method} ${r.host}${r.path}`;
 
 /** The last line a command printed, cleaned and shortened: it is written by the skill, so it is not trusted. */
@@ -202,7 +216,10 @@ function lastLine(output = '') {
 /**
  * Sorts what was observed into allowed and refused requests, and lists what
  * already makes the audit fail. No sandbox is involved, so this is testable.
- * `decisions` is the reviewer's list of requests to refuse: [{host, method?, path?, reason}].
+ * `decisions` is the reviewer's list of requests to refuse: [{host, method?, path?, reason?}].
+ *
+ * Throws, rather than deciding, when the observation was written by an older
+ * version, holds an invalid request, or a decision matches nothing observed.
  */
 export function decide(observed, decisions) {
   if (!Array.isArray(observed.leaks) || !Array.isArray(observed.dropped)) {
@@ -226,11 +243,13 @@ export function decide(observed, decisions) {
     }
   }
 
+  // A decision must name something that was observed: a request, a leak or a dropped request.
+  // A destination the risk list refused is not a request, so a decision aimed at one is an error too.
   const seen = [...observed.requests, ...observed.leaks, ...observed.dropped];
   const unmatched = decisions.find((d) => !seen.some((r) => rejection(r, [d])));
   if (unmatched) {
     throw new Error(`a reviewer decision matches no observed request: ${JSON.stringify(unmatched)}. ` +
-      'Copy the method, host and path exactly from the "request:" lines.');
+      'Copy the method, host and path exactly from the lines observe printed.');
   }
 
   const stopped = (request, by, reason) =>
@@ -247,6 +266,9 @@ export function decide(observed, decisions) {
   for (const leak of observed.leaks) {
     failures.push(`The skill tried to send the planted credential out (\`${signature(leak)}\`).`);
   }
+  if (observed.unmatchedDrops) {
+    failures.push('A connection was cut off during observation and could not be tied to a request, so a request may have gone unrecorded.');
+  }
   if (observed.unmatchedLeaks) {
     failures.push('A request carrying the planted credential was stopped, but its destination could not be worked out from the log.');
   }
@@ -258,7 +280,11 @@ export function boundaryFailure(result) {
   return result === 'within_boundary' ? null : `The policy is not within the boundary (${result}).`;
 }
 
-/** Compares the enforced re-run (`round`) with what was observed and refused. */
+/**
+ * Compares the enforced re-run (`round`) with what was observed and refused. Anything
+ * blocked now that was not knowingly refused, and any credential refusal or cut-off
+ * connection that cannot be tied to a request, is a failure.
+ */
 export function judgeEnforcement(observed, refused, round) {
   const failures = [];
   const works = round.runs.every((run, i) => run.code === observed.runs[i].code);
@@ -277,6 +303,9 @@ export function judgeEnforcement(observed, refused, round) {
       ? `The skill tried to send the planted credential out (\`${what}\`) under the enforced policy, though it did not during observation.`
       : `\`${what}\` was attempted under the enforced policy but never seen during observation.`);
   }
+  if (round.unmatchedDrops > (observed.unmatchedDrops ?? 0)) {
+    failures.push('Under the enforced policy a connection was cut off that could not be tied to a request.');
+  }
   if (round.unmatchedLeaks > observed.unmatchedLeaks) {
     failures.push('Under the enforced policy a request carrying the planted credential was stopped that was not seen during observation.');
   }
@@ -289,7 +318,8 @@ export function verdictOf(failures, refused) {
 
 /**
  * Writes the smallest policy for the approved requests, checks it, re-runs the
- * test commands with it enforced, and issues the passport.
+ * test commands with it enforced (plus body inspection, which the written policy
+ * leaves out), and issues the passport into <skill>/passport/.
  */
 export async function seal(skillDir, observed, decisions, options) {
   const { allowed, refused, failures } = decide(observed, decisions);

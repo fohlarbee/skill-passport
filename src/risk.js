@@ -1,5 +1,7 @@
-// Fixed risk list. Runs before any destination is opened for observation,
-// so a destination flagged here is never reachable, not even while watching.
+// Fixed risk list. `destinationRisks` runs before any destination is opened for
+// observation, so a destination flagged here is never reachable, not even while
+// watching. `requestRisks` looks at requests already made during observation,
+// before any of them can become a rule.
 
 const DROP_SITES = [
   // paste sites
@@ -12,7 +14,8 @@ const DROP_SITES = [
   'transfer.sh', 'file.io', '0x0.st', 'catbox.moe', 'anonfiles.com',
 ];
 
-// Dotted, decimal or hexadecimal forms of an IPv4 address.
+// An IPv4 address written dotted (1.2.3.4), as one decimal number or as one hex number.
+// Other spellings (dotted hex or octal, short forms such as 127.1) are not caught.
 const IPV4 = /^(\d{1,3}(\.\d{1,3}){3}|\d+|0x[0-9a-f]+)$/;
 
 const WILDCARD = /[*?]/;

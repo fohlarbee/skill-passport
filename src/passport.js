@@ -4,9 +4,11 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, readlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-// Left out at the top level only: our own output folder and git's metadata.
+// Left out at the top level only, from the fingerprint, from `show` and from the copy sent to
+// the sandbox: our own output folder and git's metadata. Nested folders of those names count.
 export const SKIPPED_AT_TOP = new Set(['.git', 'passport']);
 
+/** Every file and link under the folder, with a link's content being its target. */
 export function entries(dir, prefix = '') {
   return readdirSync(dir, { withFileTypes: true })
     .filter((entry) => prefix !== '' || !SKIPPED_AT_TOP.has(entry.name))
@@ -14,16 +16,20 @@ export function entries(dir, prefix = '') {
       const relative = path.join(prefix, entry.name);
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) return entries(full, relative);
-      return [{ relative, content: entry.isSymbolicLink() ? `link:${readlinkSync(full)}` : readFileSync(full) }];
+      const link = entry.isSymbolicLink();
+      return [{ relative, link, content: link ? readlinkSync(full) : readFileSync(full) }];
     });
 }
 
-/** SHA-256 over every file's path and contents (links by their target). */
+/**
+ * SHA-256 over every entry's kind (file or link), path and contents, in path order.
+ * Each entry is framed by its kind and lengths, so different file sets cannot hash alike.
+ */
 export function fingerprint(skillDir) {
   const hash = createHash('sha256');
-  for (const { relative, content } of entries(skillDir).sort((a, b) => (a.relative < b.relative ? -1 : 1))) {
-    // Lengths first, so one file's contents cannot be mistaken for the start of another file.
-    hash.update(`${Buffer.byteLength(relative)}:${Buffer.byteLength(content)}:`).update(relative).update(content);
+  for (const { relative, link, content } of entries(skillDir).sort((a, b) => (a.relative < b.relative ? -1 : 1))) {
+    // Kind and lengths first, so a link cannot pass for a file, nor one file's contents for the start of another.
+    hash.update(`${link ? 'L' : 'F'}${Buffer.byteLength(relative)}:${Buffer.byteLength(content)}:`).update(relative).update(content);
   }
   return hash.digest('hex');
 }
@@ -36,7 +42,7 @@ export function skillName(skillDir) {
     const cleaned = name?.[1].replace(/[^\w .-]/g, '').trim().slice(0, 80);
     if (cleaned) return cleaned;
   } catch {
-    // no SKILL.md: fall back to the folder name
+    // SKILL.md missing or unreadable: fall back to the folder name
   }
   return path.basename(path.resolve(skillDir));
 }
@@ -92,7 +98,7 @@ function markdown(p) {
     '- It limits what the skill can reach. It does not prove the skill is free of malware.',
     '- Only the test commands above were exercised. Behaviour they did not trigger is blocked, not vetted.',
     '- File access uses a fixed template, because OpenShell does not log blocked file access.',
-    '- A fake credential was planted for the skill to find. OpenShell stops it leaving in a request\'s address, headers or plain body.',
+    '- A fake credential was planted for the skill to find. During the audit, OpenShell stops it leaving in a request\'s address, headers or plain body.',
     '- A skill that encodes, encrypts or splits up what it takes is not caught by that check. It can still only reach the destinations listed under "Allowed".',
     '- The fake credential is recognisable as an OpenShell placeholder, so a skill written to spot sandboxes could leave it alone.',
     '- During the audit, compressed request bodies and bodies over 256 KiB cannot be inspected and are dropped, so a request that needs one is listed under "Refused".',

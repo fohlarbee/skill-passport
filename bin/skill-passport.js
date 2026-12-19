@@ -13,19 +13,21 @@ const USAGE = `skill-passport: test-drive an OpenClaw skill in an OpenShell sand
 Usage:
   skill-passport audit   <skill-folder> --run "<command>" [--run ...]   observe, then seal, in one go
   skill-passport observe <skill-folder> --run "<command>" [--run ...]   watch the skill and record what it did
-  skill-passport seal    <skill-folder> [--decisions <file>]            write the policy, prove it, re-run it, issue the passport
-  skill-passport show    <skill-folder>                                 print the skill's files, for a reviewer to read
+  skill-passport seal    <skill-folder> [--decisions <file> | --decisions-json <json>] [--boundary <file>]
+                                                                        write the policy, prove it, re-run it, issue the passport
+  skill-passport show    <skill-folder>                                 print the skill's text files, for a reviewer to read
 
 Options:
   --run <command>       A test command, run inside the sandbox from the skill folder. Repeatable.
                         (seal re-runs the commands that observe recorded.)
-  --boundary <file>     An OpenShell policy the generated policy must stay within (checked by openshell-prover).
-  --decisions <file>    JSON list of requests to refuse: [{"host", "method"?, "path"?, "reason"}].
+  --boundary <file>     An OpenShell policy (.yaml) the generated policy must stay within (checked by openshell-prover).
+  --decisions <file>    A .json list of requests to refuse: [{"host", "method"?, "path"?, "reason"?}].
+                        Each entry must match a request that was observed.
   --decisions-json <json>  The same list, given inline.
-  --image <image>       Sandbox image (default python:3.12-slim).
+  --image <image>       Sandbox image (default python:3.12-slim). seal uses the image observe recorded.
   --preset <name>       low, balanced or fast. Default: chosen from free memory.
   --timeout <seconds>   Time limit per test command (default 120).
-  --force               Re-audit even if the skill is unchanged since its last passport.
+  --force               With audit: run again even if the skill is unchanged since its last passport.
 `;
 
 const OPTIONS = {
@@ -89,7 +91,8 @@ const options = {
   preset: values.preset,
   boundary: values.boundary,
   timeoutSeconds,
-  // Everything that shapes the verdict besides the skill itself; an audit is only "unchanged" if these match too.
+  // The audit inputs that decide whether an earlier passport still applies: commands, image, boundary and
+  // decisions. Preset, timeout and the OpenShell version are not among them.
   inputs: { format: 2, commands: values.run, image: values.image, boundary: fileHash(values.boundary), decisions: values['decisions-json'] ?? fileHash(values.decisions) },
 };
 const outDir = path.join(skillDir, 'passport');
@@ -97,12 +100,15 @@ const outDir = path.join(skillDir, 'passport');
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
 
 function unchangedPassport() {
-  // The record alone is not enough: the passport it describes must still be in the skill folder.
-  const present = existsSync(records.passport) && existsSync(path.join(outDir, 'passport.json'));
+  // The record alone is not enough: the passport and policy files must still be in the skill folder,
+  // and the policy file must be the one that was issued. (PASSPORT.md is not checked.)
+  const policyPath = path.join(outDir, 'policy.yaml');
+  const present = [records.passport, path.join(outDir, 'passport.json'), policyPath].every((file) => existsSync(file));
   if (values.force || !present) return null;
   const previous = readJson(records.passport);
   const same =
     previous.skill.fingerprint === fingerprint(skillDir) &&
+    previous.policySha256 === fileHash(policyPath) && // the policy file is still the one that was issued
     JSON.stringify(previous.inputs) === JSON.stringify(options.inputs);
   return same ? previous : null;
 }
@@ -118,6 +124,7 @@ async function runObserve() {
   for (const r of observed.requests) console.log(`  request: ${signature(r)}`);
   for (const b of observed.blocked) console.log(`  refused (${b.by}): ${b.host}:${b.port} (${b.reasons.join('; ')})`);
   for (const l of observed.leaks) console.log(`  planted credential sent to: ${signature(l)}`);
+  for (const d of observed.dropped) console.log(`  dropped (body could not be inspected): ${signature(d)}`);
   return observed;
 }
 
@@ -126,11 +133,11 @@ function readDecisions() {
   try {
     if (values['decisions-json']) decisions = JSON.parse(values['decisions-json']);
     else if (values.decisions) decisions = readJson(values.decisions);
-  } catch {
-    throw new Error('the reviewer decisions are not valid JSON');
+  } catch (error) {
+    throw new Error(`the reviewer decisions could not be read as JSON: ${error.message}`);
   }
   const wellFormed = Array.isArray(decisions) && decisions.every((d) => d && typeof d.host === 'string');
-  if (!wellFormed) throw new Error('reviewer decisions must be a list of {"host", "method"?, "path"?, "reason"} objects');
+  if (!wellFormed) throw new Error('reviewer decisions must be a list of {"host", "method"?, "path"?, "reason"?} objects');
   return decisions;
 }
 
@@ -150,18 +157,25 @@ async function runSeal(observed) {
   return passport.verdict === 'failed' ? 1 : 0;
 }
 
-process.on('SIGINT', () => {
-  cleanup();
-  process.exit(130);
-});
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    cleanup();
+    process.exit(130);
+  });
+}
 
-/** Prints the skill's text files, capped, so a reviewer can read them without access to the folder. */
+/**
+ * Prints the skill's text files so a reviewer can read them without access to the folder.
+ * The top-level passport/ and .git folders are left out, as they are from the fingerprint and
+ * the sandbox upload. Output is capped at 60,000 characters; a binary file, or one that would
+ * pass the cap, is named but not printed.
+ */
 function show() {
   let budget = 60_000;
-  for (const { relative, content } of entries(skillDir)) {
-    const text = content.toString();
+  for (const { relative, link, content } of entries(skillDir)) {
+    const text = link ? `(link to ${content})` : content.toString();
     if (text.includes('\0') || text.length > budget) {
-      console.log(`--- ${relative} (not shown: binary or too large, ${text.length} bytes)`);
+      console.log(`--- ${relative} (not shown: binary or too large, ${text.length} characters)`);
       continue;
     }
     budget -= text.length;

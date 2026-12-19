@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 
 import { parseLog } from '../src/logparse.js';
+import { fingerprint } from '../src/passport.js';
 import { finalPolicy, observationPolicy } from '../src/policy.js';
 import { destinationRisks, requestRisks } from '../src/risk.js';
 
@@ -90,7 +93,8 @@ test('body inspection is on while auditing and left out of the policy that ships
 });
 
 test('hosts that look alike once punctuation is replaced get separate rules', () => {
-  const yaml = observationPolicy(BASE, [{ host: 'a-b.com', port: 443 }, { host: 'a.b.com', port: 443 }], []);
+  const hosts = [{ host: 'a-b.com', port: 443 }, { host: 'a.b.com', port: 443 }];
+  const yaml = observationPolicy(BASE, hosts, hosts.map((h) => ({ ...h, binary: PYTHON, allowed: false })));
   assert.equal(new Set(yaml.match(/observe_a_b_com_443_\w+/g)).size, 2);
 });
 
@@ -130,4 +134,61 @@ test('risk list sees through capitals, a trailing dot and other ways of writing 
   assert.equal(destinationRisks({ host: '2130706433', port: 443 }).length, 1);
   assert.equal(destinationRisks({ host: '0x7f000001', port: 443 }).length, 1);
   assert.equal(destinationRisks({ host: 'localhost', port: 443 }).length, 1);
+});
+
+/** Builds a throwaway folder from {relativePath: content}; a value of {linkTo} makes a symlink. */
+function folder(files) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'sp-fp-'));
+  for (const [relative, content] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(dir, relative)), { recursive: true });
+    if (typeof content === 'object') symlinkSync(content.linkTo, path.join(dir, relative));
+    else writeFileSync(path.join(dir, relative), content);
+  }
+  return dir;
+}
+
+test('fingerprint: different file sets never match, however their bytes line up', () => {
+  assert.notEqual(fingerprint(folder({ ab: 'c' })), fingerprint(folder({ a: 'bc' })));
+  assert.notEqual(fingerprint(folder({ a: 'xy', b: '' })), fingerprint(folder({ a: 'x', b: 'y' })));
+  assert.notEqual(fingerprint(folder({ t: '1', l: { linkTo: 't' } })), fingerprint(folder({ t: '1', l: 't' })));
+  assert.equal(fingerprint(folder({ a: '1', b: '2' })), fingerprint(folder({ b: '2', a: '1' })));
+});
+
+test('fingerprint: only the top-level passport and .git folders are left out', () => {
+  const plain = fingerprint(folder({ 'SKILL.md': 'x' }));
+  assert.equal(fingerprint(folder({ 'SKILL.md': 'x', 'passport/p.json': '{}', '.git/config': 'c' })), plain);
+  assert.notEqual(fingerprint(folder({ 'SKILL.md': 'x', 'sub/passport/code.py': 'run()' })), plain);
+  assert.notEqual(fingerprint(folder({ 'SKILL.md': 'x', 'sub/.git/hook': 'run()' })), plain);
+});
+
+const line = (text) => `[1.0] [sandbox] [OCSF ] [ocsf] ${text}`;
+
+test('a network line in an unknown format is counted, so the audit can refuse to guess', () => {
+  const changed = parseLog([
+    line('NET:OPEN [MED] DENIED /usr/bin/curl(9) -> pastebin.com:443 [policy:- engine:opa rule:new-field]'),
+    line('HTTP:GET [HIGH] DENIED GET  [policy:p engine:credential-guard]'),
+  ].join('\n'));
+  assert.equal(changed.unreadable, 2);
+  assert.equal(parseLog(fixture('pass1.log')).unreadable, 0);
+  assert.equal(parseLog(fixture('pass2.log')).unreadable, 0);
+  assert.equal(parseLog(fixture('leaks.log')).unreadable, 0);
+});
+
+test('a cut-off connection that is not right after its request is counted, not lost', () => {
+  const parsed = parseLog([
+    line('HTTP:POST [INFO] ALLOWED POST https://httpbin.org/post [policy:p engine:l7]'),
+    line('NET:OPEN [INFO] ALLOWED /usr/bin/curl(9) -> example.com:443 [policy:p engine:opa]'),
+    line('NET:FAIL [LOW] httpbin.org:443'),
+  ].join('\n'));
+  assert.equal(parsed.unmatchedDrops, 1);
+  assert.equal(parseLog(fixture('leaks.log')).unmatchedDrops, 0);
+});
+
+test('a program path with a space, and a host in capitals, are still read', () => {
+  const { connections } = parseLog(line('NET:OPEN [MED] DENIED /tmp/my python(75) -> API.Example.com.:443 [policy:- engine:opa]'));
+  assert.deepEqual(connections, [{ allowed: false, binary: '/tmp/my python', host: 'api.example.com', port: 443 }]);
+});
+
+test('a rule is never written for a destination with no known program', () => {
+  assert.throws(() => finalPolicy(BASE, [{ method: 'GET', host: 'x.test', port: 443, path: '/' }], []), /no program was seen/);
 });

@@ -19,6 +19,11 @@ function binariesByDestination(connections) {
 }
 
 function ruleBlock(prefix, host, port, binaries, endpointLines, inspectBodies) {
+  // A rule with no programs would be either useless or, read loosely, open to every program,
+  // so none is ever written for a destination with no known program.
+  if ([...binaries].length === 0) {
+    throw new Error(`no program was seen connecting to ${host}:${port}, so no rule can be written for it`);
+  }
   // The short hash keeps names apart for hosts that look alike once punctuation is replaced.
   const hash = createHash('sha256').update(`${host}:${port}`).digest('hex').slice(0, 6);
   const name = `${prefix}_${host.replace(/[^a-zA-Z0-9]/g, '_')}_${port}_${hash}`;
@@ -44,7 +49,7 @@ function withNetwork(baseYaml, blocks) {
 
 /**
  * Observation policy: opens the given destinations fully so every request to
- * them is logged with its method and path.
+ * them is logged with its method and path. Body inspection is always on.
  */
 export function observationPolicy(baseYaml, destinations, connections) {
   const binaries = binariesByDestination(connections);
@@ -56,11 +61,13 @@ export function observationPolicy(baseYaml, destinations, connections) {
 
 /**
  * Final policy: one allow rule per approved method and path, limited to the
- * programs that were seen making the connection.
+ * programs that were seen connecting to that host and port.
  *
- * `inspectBodies` is switched on for the audit's own enforced re-run. The
- * policy that ships leaves it out: openshell-prover cannot model it, and it
- * would make OpenShell drop compressed or large request bodies for every user.
+ * Body inspection is on in the audit's own sandboxes: observation policies always
+ * have it, and the enforced re-run asks for it with `inspectBodies`. The policy
+ * that ships leaves it out: in our tests openshell-prover answered `unsupported`
+ * for a policy that has it, and it makes OpenShell drop compressed or large
+ * request bodies for every user.
  */
 export function finalPolicy(baseYaml, approvedRequests, connections, { inspectBodies = false } = {}) {
   const binaries = binariesByDestination(connections);

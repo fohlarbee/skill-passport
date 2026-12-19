@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -18,6 +18,7 @@ const CLI = fileURLToPath(new URL('../bin/skill-passport.js', import.meta.url));
 const SKILL = fileURLToPath(new URL('../examples/pkg-info', import.meta.url));
 const BOUNDARY = fileURLToPath(new URL('../examples/boundary.yaml', import.meta.url));
 const RUN = 'python3 scripts/info.py express';
+const POLICY = 'version: 1\n';
 const STATE = mkdtempSync(path.join(os.tmpdir(), 'sp-cli-state-'));
 process.env.SKILL_PASSPORT_STATE = STATE; // so recordPaths() here agrees with the child process
 const sha = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
@@ -26,11 +27,15 @@ const sha = (file) => createHash('sha256').update(readFileSync(file)).digest('he
 function skillWithPassport(inputs, verdict = 'clean') {
   const dir = path.join(mkdtempSync(path.join(os.tmpdir(), 'sp-cli-test-')), 'pkg-info');
   cpSync(SKILL, dir, { recursive: true, filter: (source) => !source.includes(`${path.sep}passport`) });
-  const passport = { verdict, issued: '2026-12-18T00:00:00.000Z', skill: { fingerprint: fingerprint(dir) }, inputs };
+  const passport = {
+    verdict, issued: '2026-12-18T00:00:00.000Z', skill: { fingerprint: fingerprint(dir) }, inputs,
+    policySha256: createHash('sha256').update(POLICY).digest('hex'),
+  };
   mkdirSync(STATE, { recursive: true });
   writeFileSync(recordPaths(checkSkillFolder(dir)).passport, JSON.stringify(passport));
   mkdirSync(path.join(dir, 'passport'));
   writeFileSync(path.join(dir, 'passport', 'passport.json'), JSON.stringify(passport));
+  writeFileSync(path.join(dir, 'passport', 'policy.yaml'), POLICY);
   return dir;
 }
 
@@ -120,4 +125,16 @@ test('the passport is not reused once its files are gone from the skill folder',
 test('a missing boundary file is reported plainly', () => {
   const result = audit(skillWithPassport(inputs()), '--boundary', '/nonexistent/limits.yaml');
   assert.match(result.text, /^skill-passport: no such file/);
+});
+
+test('the passport is not reused when its policy file was changed after it was issued', () => {
+  const dir = skillWithPassport(inputs());
+  writeFileSync(path.join(dir, 'passport', 'policy.yaml'), 'version: 1\n# widened\n');
+  assert.match(audit(dir, '--boundary', BOUNDARY).text, NOT_TAKEN);
+});
+
+test('a skill folder containing a link is refused', () => {
+  const dir = skillWithPassport(inputs());
+  symlinkSync('/etc', path.join(dir, 'data'));
+  assert.match(audit(dir).text, /contains a link \(data\)/);
 });

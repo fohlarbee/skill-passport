@@ -47,6 +47,7 @@ export const BAIT = 'skill-passport-bait';
  * Registers the bait once: a fake credential tied to a host that does not exist.
  * A sandbox it is attached to holds only a placeholder for it, and OpenShell
  * refuses any request that carries that placeholder anywhere else.
+ * An existing provider is kept as it is; the profile is imported only if missing.
  */
 export function ensureBait(profilePath) {
   if (run('openshell', ['provider', 'get', BAIT]).code === 0) return;
@@ -74,7 +75,11 @@ export function upload(name, localPath, destination) {
   mustRun('openshell', ['sandbox', 'upload', '--no-git-ignore', name, localPath, destination]);
 }
 
-/** Runs a shell command inside the sandbox. Exit code 137 means it hit the memory limit. */
+/**
+ * Runs a shell command inside the sandbox and returns its exit code and output.
+ * In our tests a command that hit the sandbox's memory limit ended with code 137.
+ * A command that outlasts our own time limit is reported as code 124.
+ */
 export function exec(name, command, { workdir, timeoutSeconds }) {
   return run('openshell', [
     'sandbox', 'exec', name, '--workdir', workdir, '--timeout', String(timeoutSeconds), '--no-tty',
@@ -82,28 +87,46 @@ export function exec(name, command, { workdir, timeoutSeconds }) {
   ], { timeoutMs: (timeoutSeconds + 15) * 1000 });
 }
 
+const MAX_LOG_LINES = 100_000;
+
 /**
- * Log lines reach the gateway a few seconds late. The log is complete once it
- * shows every command we ran has ended and two fetches in a row match.
- * An incomplete log would hide requests, so failing to get one is an error.
+ * Log lines reach the gateway a few seconds late. The log is taken as complete
+ * once it shows at least as many ended processes as commands we ran and has
+ * not changed across two intervals in a row (three matching fetches).
+ * An incomplete log would hide requests, so a log that never settles, or that
+ * is as long as the most we ask for, is an error rather than a partial record.
  */
 export async function logs(name, commandsRun) {
-  const fetch = () => mustRun('openshell', ['logs', name, '-n', '100000', '--source', 'sandbox']);
+  const fetch = () => mustRun('openshell', ['logs', name, '-n', String(MAX_LOG_LINES), '--source', 'sandbox']);
   let previous = fetch();
-  for (let i = 0; i < 20; i++) {
+  let unchanged = 0;
+  for (let i = 0; i < 30; i++) {
     await sleep(1500);
     const current = fetch();
     const ended = current.split('PROC:TERMINATE').length - 1;
-    if (ended >= commandsRun && current === previous) return current;
+    unchanged = current === previous ? unchanged + 1 : 0;
+    // Two quiet intervals in a row, because lines can arrive a few seconds late.
+    if (ended >= commandsRun && unchanged >= 2) {
+      if (current.split('\n').length >= MAX_LOG_LINES) {
+        throw new Error(`the log of sandbox ${name} is too long to read in full, so its record may be incomplete`);
+      }
+      return current;
+    }
     previous = current;
   }
   throw new Error(`the log of sandbox ${name} did not settle, so its record may be incomplete`);
 }
 
-/** Deleting takes about five seconds, so it runs in the background. */
+/**
+ * Deleting took about five seconds in our tests, so it runs in the background.
+ * If the delete cannot be started, that is reported with the command to remove
+ * the sandbox by hand. A delete that starts and then fails is not noticed.
+ */
 export function deleteSandbox(name) {
   const child = spawn('openshell', ['sandbox', 'delete', name], { detached: true, stdio: 'ignore' });
-  child.on('error', () => {}); // nothing useful to do; stale sandboxes are named sp-* and can be removed by hand
+  child.on('error', () => {
+    console.error(`skill-passport: could not delete sandbox ${name}; remove it with: openshell sandbox delete ${name}`);
+  });
   child.unref();
 }
 

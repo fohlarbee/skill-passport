@@ -33,7 +33,7 @@ for suspicion.
    ```
 
 2. Choose one or two test commands. Use the commands the skill's own SKILL.md documents,
-   with harmless public example arguments (for example a well-known public repository).
+   with harmless public example arguments (for example a well-known public package).
    Commands run from the skill folder inside the sandbox. Do not invent commands the
    skill does not document.
 
@@ -43,8 +43,9 @@ for suspicion.
    skill-passport observe <skill-folder> --run "<command>" [--run "<second command>"]
    ```
 
-   It prints every `request:` the skill made, anything the risk list refused, and any
-   attempt to send out the planted fake credential.
+   It prints every `request:` the skill made, a `refused (...)` line for each destination
+   the risk list refused or whose traffic could not be inspected, and any attempt to send
+   out the planted fake credential.
 
 4. Judge each `request:` line against the skill's description and instructions:
    - Approve it if the description plainly explains it.

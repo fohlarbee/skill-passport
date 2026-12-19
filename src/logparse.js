@@ -2,8 +2,11 @@
 //
 // Lines this reads (OpenShell 0.1.12):
 //   NET:OPEN [MED] DENIED /usr/local/bin/python3.12(75) -> example.com:443 [policy:- engine:opa] [reason:...]
-//   NET:OPEN [INFO] ALLOWED /usr/local/bin/python3.12(76) -> api.github.com:443 [policy:name engine:opa]
-//   HTTP:GET [INFO] ALLOWED GET https://api.github.com/zen [policy:name engine:l7] [...]
+//   NET:OPEN [INFO] ALLOWED /usr/local/bin/python3.12(76) -> registry.npmjs.org:443 [policy:name engine:opa]
+//   HTTP:GET [INFO] ALLOWED GET https://registry.npmjs.org/express/latest [policy:name engine:l7] [...]
+// A program path may contain spaces. A connection's host is lower-cased and loses a
+// trailing dot, which is the form URL parsing gives a request's host. Query strings and
+// bodies are not in the log.
 //
 // When a request carries the planted credential, OpenShell first logs it as
 // allowed by the policy and then, on the next line, as refused, with no address:
@@ -11,12 +14,16 @@
 // When a body cannot be inspected (compressed, or over 256 KiB) the request is
 // logged as allowed and then dropped:
 //   NET:FAIL [LOW] httpbin.org:443
+// When the credential is in the path, the path is printed with [CREDENTIAL] in its place.
 
 const CONNECTION =
-  /NET:OPEN \[\w+\] (ALLOWED|DENIED) (\S+)\(\d+\) -> (\S+):(\d+) \[policy:(\S+) engine:\w+\]/;
+  /NET:OPEN \[\w+\] (ALLOWED|DENIED) (.+?)\(\d+\) -> (\S+):(\d+) \[policy:(\S+) engine:\w+\]/;
 const REQUEST = /HTTP:\w+ \[\w+\] (ALLOWED|DENIED) (\w+) (\S+) \[policy:(\S+) engine:\w+\]/;
 const LEAK = /HTTP:\w+ \[\w+\] DENIED \w+\s+\[policy:\S+ engine:credential-binding\]/;
 const DROPPED = /NET:FAIL \[\w+\] (\S+):(\d+)/;
+// Lines about a program's connection or an HTTP request. One of these that the patterns above
+// cannot read means the log format is not the one this tool knows, so nothing can be concluded.
+const NETWORK_LINE = /NET:OPEN \[\w+\] .* -> |\] HTTP:\w+ \[/;
 const MASKED = '[CREDENTIAL]'; // how OpenShell prints the planted credential inside a path
 
 function unique(items) {
@@ -30,8 +37,14 @@ function unique(items) {
  * policy). `leaks` are requests stopped for carrying the planted credential;
  * `dropped` are requests cut off because their body could not be inspected.
  * Both refer to the request logged on the line just before, so they assume the
- * skill makes its requests one at a time. A credential refusal that cannot be
- * tied to a request is counted in `unmatchedLeaks`, so it is never lost silently.
+ * skill's requests are logged one at a time. A request whose path shows the
+ * masked credential is a leak whatever line follows it.
+ *
+ * Nothing is lost silently: a credential refusal that cannot be tied to a
+ * request is counted in `unmatchedLeaks`, a cut-off connection that cannot be
+ * tied to one in `unmatchedDrops`, and a connection or request line in a format
+ * this tool does not know (or a request with an address it cannot parse) in
+ * `unreadable`. The audit fails on the first two and stops on the third.
  */
 export function parseLog(text) {
   const connections = [];
@@ -39,6 +52,8 @@ export function parseLog(text) {
   const leaks = [];
   const dropped = [];
   let unmatchedLeaks = 0;
+  let unmatchedDrops = 0;
+  let unreadable = 0;
   let previous = null; // the request on the line just before, if that line was a request
   const strip = ({ allowed, url, ...rest }) => rest;
   for (const line of text.split('\n')) {
@@ -59,14 +74,21 @@ export function parseLog(text) {
       connections.push({
         allowed: conn[1] === 'ALLOWED',
         binary: conn[2],
-        host: conn[3],
+        host: conn[3].toLowerCase().replace(/\.$/, ''), // the same form URL parsing gives a request's host
         port: Number(conn[4]),
       });
       continue;
     }
+    if (DROPPED.test(line)) {
+      unmatchedDrops += 1; // a connection was cut off and we cannot say which request it was
+      continue;
+    }
     const req = REQUEST.exec(line);
     if (req) {
-      if (!URL.canParse(req[3])) continue;
+      if (!URL.canParse(req[3])) {
+        unreadable += 1;
+        continue;
+      }
       const url = new URL(req[3]);
       previous = {
         allowed: req[1] === 'ALLOWED',
@@ -77,7 +99,9 @@ export function parseLog(text) {
         path: url.pathname,
       };
       requests.push(previous);
+      continue;
     }
+    if (NETWORK_LINE.test(line)) unreadable += 1;
   }
   // A masked path means the credential was in it, whatever followed in the log.
   const masked = requests.filter((r) => r.url.includes(MASKED));
@@ -87,6 +111,8 @@ export function parseLog(text) {
     leaks: unique([...leaks, ...masked.map(strip)]),
     dropped: unique(dropped),
     unmatchedLeaks,
+    unmatchedDrops,
+    unreadable,
   };
 }
 
