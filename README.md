@@ -115,7 +115,7 @@ The first run of `audit`, `observe` or `seal` downloads the `python:3.12-slim` s
 
 ## Quick start: four examples, four outcomes
 
-Each audit takes about 15 to 25 seconds on our machine. Run them from the repository folder.
+Each audit takes about 15 to 25 seconds on our machine. Run them from the repository folder: by default the tool only audits skills inside the folder you run it from (see [The tool's own security](#the-tools-own-security)).
 
 ```bash
 # 1. An honest skill: CLEAN
@@ -174,7 +174,16 @@ openclaw approvals allowlist add --agent passport "<this repository>/bin/skill-p
 
 openclaw skills install ./openclaw-skill --agent passport
 openclaw config set agents.entries.passport.skills '["skill-passport"]' --strict-json
+
+# Confine the tool to one folder of skills to audit. The agent has no tool that can change this file.
+mkdir -p ~/.config/skill-passport
+echo "/full/path/to/the/folder/of/skills/to/audit" > ~/.config/skill-passport/root
+
+# Optional: fix your organisation's boundary, so the agent cannot be talked into using another one
+cp /full/path/to/your/boundary.yaml ~/.config/skill-passport/boundary.yaml
 ```
+
+Do the last step properly before pointing the agent at a skill you do not trust. Without the `root` file the tool falls back to the folder the command is run from, which for an agent is not something to rely on.
 
 Then ask it, using full paths:
 
@@ -187,7 +196,7 @@ In our runs the agent chose its own test package, refused the publish attempt be
 ## Running without a model, or without a network
 
 - **No model.** Everything in the quick start runs without one. The reviewer's decision for `pkg-info-update` is saved in [`examples/decisions/pkg-info-update.json`](examples/decisions/pkg-info-update.json).
-- **No network or OpenShell.** `npm test` runs 56 tests of the log reading, policy writing, fingerprint, verdict rules, folder checks and command-line handling. The log-reading tests run against sandbox logs recorded from real runs; the others use hand-built inputs and the command-line tool itself. It needs only Node.
+- **No network or OpenShell.** `npm test` runs 65 tests of the log reading, policy writing, fingerprint, verdict rules, folder checks and command-line handling. The log-reading tests run against sandbox logs recorded from real runs; the others use hand-built inputs and the command-line tool itself. It needs only Node.
 
 ## Command reference
 
@@ -226,12 +235,16 @@ skill-passport show    <skill-folder>                                 print the 
 
 A reviewing agent reads text the skill's author wrote, so that text may try to instruct it. The tool is built on the assumption that it will.
 
-- **Only real skills can be audited.** The folder must contain a `SKILL.md`. Refused: a home or root folder; a folder that is itself named, or directly contains, `.ssh`, `.aws`, `.gnupg`, `.kube`, `.docker`, `.openclaw` or `.config`; a folder containing any link; and a folder over 200 files or 5 MB, not counting its top-level `passport/` and `.git` folders. Set `SKILL_PASSPORT_ROOT` to confine audits to one folder. Without these checks, injected text could have an agent "audit" a private folder, which uploads it to a sandbox.
+- **Only real skills, in one allowed folder, can be audited.** The folder must contain a `SKILL.md` and sit inside the allowed folder: the one named in `~/.config/skill-passport/root` if that file exists, otherwise `SKILL_PASSPORT_ROOT`, otherwise the folder the command is run from. Also refused: a home or root folder; any link; a folder named `.ssh`, `.aws`, `.gnupg`, `.kube`, `.docker`, `.openclaw` or `.config` at any depth; and a folder over 200 files or 5 MB, not counting its top-level `passport/` and `.git` folders. `show` applies the same checks.
+- **Files that look like real credentials stop the audit.** Every file in the skill folder is uploaded to a sandbox that observation opens to the hosts the skill asks for, and only the planted fake credential is guarded there. So a folder holding `.env`, `.npmrc`, `.netrc`, `.pypirc`, `.git-credentials`, a private key or key store (`id_rsa` and similar, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*.kdbx`), or a `credentials`, `secrets` or `service-account` file, at any depth and in any letter case, is refused. Placeholder files ending in `.example`, `.sample` or `.template` are accepted. This is a list of common names, not a guarantee: do not keep secrets under other names in a folder you audit.
+- **The tool never writes through a link.** Results go into `<skill>/passport/`, which the skill's author could have shipped. It must be an ordinary folder with no links in it, the old results are removed first, and each result is written only as a new file.
+- **The boundary cannot come from the skill.** A boundary file inside the audited skill's folder is refused. If `~/.config/skill-passport/boundary.yaml` exists it is always the one used, and a different `--boundary` is rejected. The passport records the boundary file's SHA-256.
+- **Skill text is shown as data.** `show` wraps the skill's files in markers saying they are untrusted. The markers carry a code made up for that run, so text inside a skill cannot forge the end marker. Control characters, invisible characters and characters that reorder text are printed as visible codes, in file names too.
 - **A skill cannot vouch for itself.** The tool trusts only its own records, kept outside the skill folder. A top-level `passport/` folder shipped inside a skill is not trusted, is not sent to the sandbox, and is left out of the fingerprint and of `show`. A passport is only reused if its `policy.yaml` still matches the hash on record.
 - **It refuses to guess.** If the sandbox log holds network lines in a format the tool does not recognise (for example after an OpenShell upgrade), does not settle, or is 100,000 lines or longer, the run stops with an error instead of issuing a passport. It also never writes a rule for a destination unless it saw which program connected to it.
 - **The passport is tied to the exact files.** The fingerprint covers the path and contents of every file outside the top-level `passport/` and `.git` folders, and `seal` refuses to run if the skill changed after it was observed.
 - **Skill commands run only in sandboxes.** In our tests the agent set up above was refused when it tried to run another command, and when it tried to read a file outside its workspace.
-- **Observation sandboxes hold no real secrets.** The only credential in them is the fake one.
+- **Observation sandboxes are given no secret by the tool.** The only credential the tool puts in them is the fake one. Anything else in the skill folder goes in too, which is why credential-looking files are refused.
 
 ## Limits
 
@@ -247,6 +260,8 @@ Read these before relying on a passport.
 - **Only web traffic is inspected.** Anything else is refused.
 - **Large or compressed uploads are refused.** During an audit, request bodies that are compressed or over 256 KiB cannot be inspected and are dropped, so the request is listed as refused, not allowed. On its own that gives a RESTRICTED verdict. The shipped `policy.yaml` leaves that inspection out, because in our tests `openshell-prover` answered `unsupported` for a policy that has it.
 - **Blocked credentials are matched to requests by their order in the log.** In a live test with 12 simultaneous requests, run three times, every one was matched correctly. That is evidence, not proof. If a blocked credential or a cut-off connection ever cannot be matched to a request, the audit fails instead of passing.
+- **Observation lets the skill reach the hosts it asks for.** Any named host on port 80 or 443 that is not on the risk list is opened for the next round, before any reviewer sees it. Whatever the test commands can read inside the sandbox, which is the skill's own files, they can send there. Only the planted credential is stopped.
+- **A reviewing agent can still be misled.** The rules above limit what a misled agent can do: it cannot audit a folder outside the allowed one, read credential-looking files, or swap a fixed boundary. They do not stop it approving a request it should have refused. That is what the boundary check is for.
 - **The risk list is short and fixed.** A site that is not on it passes, as does an IP address written in an unusual form (dotted hex or octal, or a short form such as `127.1`). Those are left to the reviewer and the boundary.
 - **The reviewer is an AI judgement and can be wrong**, and its input is written by the skill's author. The other three checks do not depend on it.
 
@@ -286,6 +301,10 @@ grpc_endpoint = "https://host.openshell.internal:17670"
 | `the skill folder contains a link` | Links are refused because they can point outside the folder. Replace the link with the file it points to. |
 | `could not delete sandbox ...` | The tool removes its sandboxes when a run ends, fails or is interrupted (Ctrl-C or a termination signal). This message means one could not be removed and may still be running. Remove it with the `openshell sandbox delete` command shown in the message. |
 | `is not a skill: it has no SKILL.md at its top level` | Point the tool at the skill's own folder. |
+| `is outside the allowed folder` | Skills can only be audited inside one folder. Run the command from the folder that holds the skill, set `SKILL_PASSPORT_ROOT`, or put the folder's path in `~/.config/skill-passport/root`. The message names which of these is in force. |
+| `looks like it holds real credentials` | The skill folder contains a file such as `.env` or a private key. Everything in the folder is uploaded to a sandbox with network access, so remove the file or audit a copy without it. |
+| `the boundary file is inside the skill being audited` or `the boundary is fixed by ...` | The boundary must be a file the skill's author does not control. If `~/.config/skill-passport/boundary.yaml` exists, it is always used. |
+| `passport folder contains a link` or `ships "passport" as a link or a file` | The skill came with a `passport` entry that would make the tool write somewhere else. Delete it from the skill folder; treat a skill that ships one as suspect. |
 | OpenClaw agent reports `exec denied: allowlist miss` | The agent ran something other than a plain `skill-passport` command, or the allow-list lacks the path. Commands joined with `cd`, `&&` or pipes are refused by design. |
 
 ## Related work

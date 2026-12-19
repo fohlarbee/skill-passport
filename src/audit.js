@@ -12,6 +12,7 @@ import * as openshell from './openshell.js';
 import { SKIPPED_AT_TOP, fingerprint, skillName, writePassport } from './passport.js';
 import { finalPolicy, observationPolicy } from './policy.js';
 import { destinationRisks, requestRisks } from './risk.js';
+import { checkOutputFolder } from './skillfolder.js';
 
 const BASE_POLICY = fileURLToPath(new URL('../policies/base.yaml', import.meta.url));
 const BAIT_PROFILE = fileURLToPath(new URL('../policies/bait-profile.yaml', import.meta.url));
@@ -325,15 +326,17 @@ export async function seal(skillDir, observed, decisions, options) {
   const { allowed, refused, failures } = decide(observed, decisions);
   const ctx = context(skillDir, observed.commands, { ...options, image: observed.image });
   const outDir = path.join(ctx.skillDir, 'passport');
+  // The skill's author controls this folder. It must be an ordinary folder with no links in it,
+  // and each result is written only as a new file, so a write can never land somewhere else.
+  checkOutputFolder(outDir);
   mkdirSync(outDir, { recursive: true });
-  // Remove the previous verdict first, so a failure below cannot leave it beside a new policy.
-  rmSync(path.join(outDir, 'passport.json'), { force: true });
-  rmSync(path.join(outDir, 'PASSPORT.md'), { force: true });
+  // Remove the previous results first, so a failure below cannot leave an old verdict beside a new policy.
+  for (const file of ['policy.yaml', 'passport.json', 'PASSPORT.md']) rmSync(path.join(outDir, file), { force: true });
 
   const policyPath = path.join(outDir, 'policy.yaml');
   const base = readFileSync(BASE_POLICY, 'utf8');
   const policyYaml = finalPolicy(base, allowed, observed.connections);
-  writeFileSync(policyPath, policyYaml);
+  writeFileSync(policyPath, policyYaml, { flag: 'wx' }); // 'wx' refuses to write through an existing file or link
   const lint = openshell.lint(policyPath);
   if (lint.code !== 0) throw new Error(`the generated policy did not validate:\n${lint.output.trim()}`);
 
@@ -344,6 +347,7 @@ export async function seal(skillDir, observed, decisions, options) {
     prover = {
       result: verdict.result,
       boundary: path.basename(options.boundary),
+      boundarySha256: createHash('sha256').update(readFileSync(options.boundary)).digest('hex'),
       // The prover's own example of something the policy allows and the boundary does not.
       outside: example?.method ? `${example.method} ${example.host}${example.path ?? ''}` : null,
     };

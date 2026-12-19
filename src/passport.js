@@ -83,7 +83,7 @@ function markdown(p) {
     '## Proof',
     '',
     p.prover
-      ? `- Boundary check: **${p.prover.result}** against \`${p.prover.boundary}\` (openshell-prover)${p.prover.outside ? `; for example \`${p.prover.outside}\` is outside it` : ''}.`
+      ? `- Boundary check: **${p.prover.result}** against \`${p.prover.boundary}\` (SHA-256 \`${p.prover.boundarySha256}\`, openshell-prover)${p.prover.outside ? `; for example \`${p.prover.outside}\` is outside it` : ''}.`
       : '- Boundary check: not run, because no boundary policy was supplied.',
     `- Enforced re-run: ${p.enforce.works ? 'every test command ended with the same exit code as during observation.' : 'at least one test command ended differently under the policy.'}`,
     `- Blocked during the enforced re-run: ${p.enforce.blocked.length ? p.enforce.blocked.map((b) => `\`${b}\``).join(', ') : 'nothing'}.`,
@@ -110,6 +110,7 @@ function markdown(p) {
 }
 
 export function writePassport(outDir, passport) {
-  writeFileSync(path.join(outDir, 'passport.json'), `${JSON.stringify(passport, null, 2)}\n`);
-  writeFileSync(path.join(outDir, 'PASSPORT.md'), markdown(passport));
+  // 'wx' refuses to write through an existing file or link; seal has just removed the old ones.
+  writeFileSync(path.join(outDir, 'passport.json'), `${JSON.stringify(passport, null, 2)}\n`, { flag: 'wx' });
+  writeFileSync(path.join(outDir, 'PASSPORT.md'), markdown(passport), { flag: 'wx' });
 }
