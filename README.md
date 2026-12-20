@@ -2,6 +2,8 @@
 
 **Test-drive an OpenClaw skill in a locked room before you install it, and get a permission slip that lists exactly what it needs and nothing more.**
 
+**[Watch the 84-second demo](https://www.youtube.com/watch?v=iQtEzQHuffA)** · **[Read the write-up on DEV](https://dev.to/devfolaranmi/skill-passport-test-drive-an-openclaw-skill-in-an-openshell-sandbox-before-you-install-it-5ak9)**
+
 An OpenClaw skill is code and instructions written by someone else, and installing one means trusting it with your files and keys. Skill Passport runs the skill inside an [NVIDIA OpenShell](https://github.com/ai-openshell/openshell) sandbox, watches every network request it makes, and writes the smallest OpenShell policy that still lets it do its job. An OpenClaw agent compares what the skill does with what it says it does, OpenShell's prover checks the policy against limits your organisation sets, and the skill is run again with the policy enforced to show it still works.
 
 The result is a **passport**: a short report plus a ready-to-use policy file, saved in the skill's `passport/` folder.
